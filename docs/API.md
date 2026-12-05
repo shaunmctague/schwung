@@ -447,8 +447,11 @@ Schwung does not publish it. Same fields as `move_info.h` (docs/MODULES.md), in
 camelCase: `valid`, `changes` (bumps on any change), `playing`, `metronomeOn`,
 `midiClockSync`, `inputMonitoring`, `rootNote`, `selectedTrack`, `globalQuant`,
 `globalQuantName`, `tsUpper`, `tsLower`, `tempo`, `groove`, `masterDb`,
-`songBeats`, `scale`, and `tracks[4]` of `{name, colorId, type, muted, soloed,
-selected, volumeDb}`. Unknown values keep the header's convention (-1 / 255 /
+`songBeats`, `scale`, `melodicLayout` (1 In-Key, 0 Chromatic), and `tracks[4]`
+of `{name, colorId, type, muted, soloed, selected, volumeDb, padOctave}`
+(`padOctave`: Move's +/- pad octave, 4 = default). `melodicLayout` and
+`padOctave` are -1 on a host that does not publish them. Octaves vs 4ths is
+device-wide, in `/data/UserData/settings/Settings.json` (`"melodicLayout"`). Unknown values keep the header's convention (-1 / 255 /
 negative / `""`); treat everything as unknown while `valid` is false. A
 seqlock copy of a few hundred bytes — cheap enough to call from `tick()`;
 watch `changes` to redraw only when something moved.
