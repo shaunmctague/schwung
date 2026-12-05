@@ -46,7 +46,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#define MOVE_INFO_VERSION   1
+#define MOVE_INFO_VERSION   2   /* 2: melodic_layout, track[].pad_octave */
 #define MOVE_INFO_SHM_NAME  "/schwung-move-info"
 #define MOVE_INFO_MAGIC     "MOVEINF"
 #define MOVE_INFO_TRACKS    4
@@ -61,6 +61,16 @@ typedef struct {
     uint8_t _pad[2];
     float   volume_db;      /* the track's volume fader, dB (0 = unity); <= -1000 unknown */
 } move_info_track_t;
+
+/* VERSION 2 per-track fields. A separate array APPENDED after track[] rather
+ * than new members of move_info_track_t: growing that struct would move every
+ * field after track[0] and break modules built against version 1. */
+typedef struct {
+    int8_t  pad_octave;     /* Move's pad octave for this track (its +/- buttons):
+                             * 4 = a melodic track's default; -1 unknown
+                             * (audio track, or a host older than version 2) */
+    uint8_t _pad[3];
+} move_info_track2_t;
 
 typedef struct {
     uint32_t size;          /* bytes the WRITER filled: sizeof(move_info_t) of the host */
@@ -83,7 +93,19 @@ typedef struct {
     char     global_quant_name[24]; /* "none" "eightBars" .. "bar" .. "sixteenth" ..; "" unknown */
     double   song_beats;    /* transport position, beats since Play; < 0 unknown */
     move_info_track_t track[MOVE_INFO_TRACKS];
+    /* ---- VERSION 2 (appended; zero on an older host -- check `size`) ---- */
+    /* The Keys & Scales menu's In-Key / Chromatic line: 1 In-Key, 0 Chromatic,
+     * -1 unknown. Octaves vs 4ths is device-wide and NOT here: read
+     * /data/UserData/settings/Settings.json "melodicLayout" ("octaves" or
+     * "fourths"). Zero from a version-1 host, so test `size` first. */
+    int8_t   melodic_layout;
+    uint8_t  _pad2[3];
+    move_info_track2_t track2[MOVE_INFO_TRACKS];
 } move_info_t;
+
+/* Did the writer fill the version-2 fields? (A version-1 host leaves them 0,
+ * which would otherwise read as "Chromatic" and "octave 0".) */
+#define MOVE_INFO_HAS_V2(mi) ((mi)->size >= offsetof(move_info_t, track2) + sizeof((mi)->track2))
 
 /* The segment: a seqlocked copy. `seq` is odd while the writer is inside. */
 typedef struct {

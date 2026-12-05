@@ -87,6 +87,14 @@ typedef struct {
      * WHICH pad is selected out of the document; this only says the track
      * has pads at all -- what the step menu needs to trust the pad LED. */
     int       drum_rack;
+    /* THE TRACK'S PAD OCTAVE -- live.MidiTrackState.mUiOctaveIndex, the
+     * component Move keeps beside Clips on a MIDI track. Moved by Move's own
+     * +/- (octave) buttons; measured 2026-12-05: 4 at a melodic track's
+     * default, 5 after one +. -1 unknown (an audio track, or a firmware
+     * without the member). Together with Song.mMelodicLayoutMode, Song key and
+     * scale, and the device-wide octaves/fourths setting, it decides which
+     * pitch each pad plays. OPTIONAL. */
+    int       pad_octave;
 } mm_track_t;
 
 typedef struct {
@@ -121,6 +129,11 @@ typedef struct {
     int      root_note;      /* Song.mRootNote, 0 = C .. 11; -1 unknown */
     char     scale[24];      /* Song.mScale, Move's own name ("Major"); "" unknown */
     int      global_quant;   /* Song.mGlobalQuantization, LaunchQuantization raw; -1 unknown */
+    /* Song.mMelodicLayoutMode: the Keys & Scales menu's In-Key / Chromatic
+     * line. Measured 2026-12-05: 1 = In-Key, 0 = Chromatic; -1 unknown.
+     * (Octaves vs 4ths is NOT in the set: it is device-wide, in
+     * /data/UserData/settings/Settings.json "melodicLayout".) */
+    int      melodic_layout;
     mm_track_t track[MM_TRACKS];
     /* MOVE'S UNDO STACK -- flip's History<HistoryStoreMemory>, read in place.
      * A step is its list node (nodes never move) plus its transaction number

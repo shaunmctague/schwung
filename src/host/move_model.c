@@ -480,7 +480,7 @@ enum {
     C_SONG, C_TRANSPORT, C_PARAMETER, C_TIMESIG, C_TRACKLIST, C_TRACK, C_CLIPS,
     C_PLAYSTATE, C_CLIPSLOT, C_SESSIONCLIP, C_CLIP, C_REGION, C_LOOP, C_MIDICONTENT, C_ABSDEV,
     C_MIXPARAMS, C_ENVLIST, C_ENVELOPE, C_AUTOMATION, C_OUTMIX, C_LABEL,
-    C_DEVCHAIN, C_RACKCHAINLIST, C_RACKCHAIN, C_COUNT
+    C_DEVCHAIN, C_RACKCHAINLIST, C_RACKCHAIN, C_MIDITRACKSTATE, C_COUNT
 };
 static const char *CLASS_NAMES[C_COUNT] = {
     "live.Song", "live.Transport", "live.Parameter", "live.TimeSignature", "live.TrackList",
@@ -488,13 +488,14 @@ static const char *CLASS_NAMES[C_COUNT] = {
     "live.Clip", "live.ClipRegion", "live.Loop", "live.MidiClipContent", "live.AbstractDevice",
     "live.AudioMixerParameters", "live.ClipEnvelopeList", "live.ClipEnvelope", "live.Automation",
     "live.OutputMixerParameters", "live.Label",
-    "live.DeviceChain", "live.RackChainList", "live.RackChain",
+    "live.DeviceChain", "live.RackChainList", "live.RackChain", "live.MidiTrackState",
 };
 /* Classes whose absence costs only OPTIONAL fields (move_info.h), never the
  * model: a firmware that renames one must not turn mute follow and lanes off. */
 static int class_optional(int c)
 {
-    return c == C_LABEL || c == C_DEVCHAIN || c == C_RACKCHAINLIST || c == C_RACKCHAIN;
+    return c == C_LABEL || c == C_DEVCHAIN || c == C_RACKCHAINLIST || c == C_RACKCHAIN ||
+           c == C_MIDITRACKSTATE;
 }
 static uint64_t g_cls[C_COUNT];
 
@@ -553,7 +554,8 @@ enum {
     /* OPTIONAL from here (O_FIRST_OPTIONAL): unresolved leaves the field unknown */
     O_TR_GROOVE, O_TR_CLOCKSYNC, O_SONG_INMON, O_SONG_GQUANT, O_SONG_ROOT, O_SONG_SCALE,
     O_TRACK_TYPE, O_TRACK_LABEL, O_LABEL_NAME, O_LABEL_COLOR,
-    O_TRACK_DEVCHAIN, O_DC_DEVICES, O_DEV_CLASSID, O_RCL_CHAINS, O_RC_DEVCHAIN, O_COUNT
+    O_TRACK_DEVCHAIN, O_DC_DEVICES, O_DEV_CLASSID, O_RCL_CHAINS, O_RC_DEVCHAIN,
+    O_SONG_MELODIC_LAYOUT, O_MTS_OCTAVE, O_COUNT
 };
 #define O_FIRST_OPTIONAL O_TR_GROOVE
 #define O_UNRESOLVED 0xffffffffu
@@ -583,6 +585,7 @@ static moff_t g_off[O_COUNT] = {
     {C_LABEL, "mName", 0}, {C_LABEL, "mColorId", 0},
     {C_TRACK, "mDeviceChain", 0}, {C_DEVCHAIN, "mDevices", 0}, {C_ABSDEV, "mClassId", 0},
     {C_RACKCHAINLIST, "mRackChains", 0}, {C_RACKCHAIN, "mDeviceChain", 0},
+    {C_SONG, "mMelodicLayoutMode", 0}, {C_MIDITRACKSTATE, "mUiOctaveIndex", 0},
 };
 #define OPT(o) (g_off[o].off != O_UNRESOLVED)
 
@@ -807,6 +810,7 @@ static int vp_is(const vpset_t *s, uint64_t vp)
 }
 static vpset_t g_vp_song, g_vp_clips, g_vp_midicontent, g_vp_sessionclip, g_vp_mixparams, g_vp_outmix;
 static vpset_t g_vp_rackchains;   /* live.RackChainList: a rack's chains, among its components */
+static vpset_t g_vp_miditrack;    /* live.MidiTrackState: a MIDI track's pad octave, among its components */
 static vpset_t g_vp_hist, g_vp_hstore, g_vp_tx;
 static uint64_t g_hist;
 static uint64_t g_song;
@@ -959,6 +963,7 @@ static int resolve_all(void)
     g_vp_mixparams.n   = rtti_vptrs("N7ableton10flip_model21FAudioMixerParametersE", g_vp_mixparams.v, MAXVP);
     g_vp_outmix.n      = rtti_vptrs("N7ableton10flip_model22FOutputMixerParametersE", g_vp_outmix.v, MAXVP);
     g_vp_rackchains.n  = rtti_vptrs("N7ableton10flip_model14FRackChainListE", g_vp_rackchains.v, MAXVP);
+    g_vp_miditrack.n   = rtti_vptrs("N7ableton10flip_model15FMidiTrackStateE", g_vp_miditrack.v, MAXVP);
     /* The MIXER is mandatory too: the model owning mute/solo while it can
      * read no mixer turns every fallback off and follows nothing. */
     if (!g_vp_song.n || !g_vp_clips.n || !g_vp_sessionclip.n || !g_vp_mixparams.n) {
@@ -1240,13 +1245,15 @@ static int snapshot(move_model_t *m)
     /* OPTIONAL set-wide settings (move_info.h): an unresolved member or a
      * failed read leaves the unknown value; neither fails the walk. */
     m->groove = -1; m->clock_sync = 255; m->input_monitor = 255;
-    m->root_note = -1; m->global_quant = -1; m->scale[0] = 0;
+    m->root_note = -1; m->global_quant = -1; m->scale[0] = 0; m->melodic_layout = -1;
     if (OPT(O_TR_GROOVE) && f_f64(tr + OFF(O_TR_GROOVE) + OFF(O_PARAM_VALUE), &m->groove)) m->groove = -1;
     if (OPT(O_TR_CLOCKSYNC) && f_bool(tr + OFF(O_TR_CLOCKSYNC), &m->clock_sync)) m->clock_sync = 255;
     if (OPT(O_SONG_INMON) && f_bool(S + OFF(O_SONG_INMON), &m->input_monitor)) m->input_monitor = 255;
     if (OPT(O_SONG_ROOT) && f_int(S + OFF(O_SONG_ROOT), &m->root_note)) m->root_note = -1;
     if (OPT(O_SONG_GQUANT) && f_int(S + OFF(O_SONG_GQUANT), &m->global_quant)) m->global_quant = -1;
     if (OPT(O_SONG_SCALE) && f_blob(S + OFF(O_SONG_SCALE), m->scale, sizeof m->scale)) m->scale[0] = 0;
+    if (OPT(O_SONG_MELODIC_LAYOUT) && f_int(S + OFF(O_SONG_MELODIC_LAYOUT), &m->melodic_layout))
+        m->melodic_layout = -1;
     if (g_vp_outmix.n) {   /* the master volume knob; optional -- its absence only loses this */
         uint64_t oc[8];
         int no = walk(S + OFF(O_SONG_OUTDEV) + OFF(O_DEV_COMPONENTS) + V_WORD, oc, 8);
@@ -1280,7 +1287,7 @@ static int snapshot(move_model_t *m)
     for (int t = 0; t < nt && t < MM_TRACKS; t++) {
         mm_track_t *T = &m->track[t];
         T->playing_slot = -1;
-        T->color_id = -1; T->type = -1; T->name[0] = 0; T->drum_rack = -1;
+        T->color_id = -1; T->type = -1; T->name[0] = 0; T->drum_rack = -1; T->pad_octave = -1;
         if (g_vp_rackchains.n && OPT(O_TRACK_DEVCHAIN) && OPT(O_DC_DEVICES) && OPT(O_DEV_CLASSID) &&
             OPT(O_RCL_CHAINS) && OPT(O_RC_DEVCHAIN))
             T->drum_rack = devchain_has_drum_rack(tracks[t] + OFF(O_TRACK_DEVCHAIN), 0);
@@ -1310,7 +1317,14 @@ static int snapshot(move_model_t *m)
         int nc = walk(tracks[t] + OFF(O_TRACK_COMPONENTS) + V_WORD, comps, 8);
         if (nc < 0) SNAP_FAIL();
         uint64_t clips = 0;
-        for (int k = 0; k < nc && k < 8; k++) if (vp_is(&g_vp_clips, guard(comps[k]))) clips = comps[k];
+        for (int k = 0; k < nc && k < 8; k++) {
+            const uint64_t vp = guard(comps[k]);
+            if (vp_is(&g_vp_clips, vp)) clips = comps[k];
+            /* OPTIONAL: the pad octave. A failed read leaves it unknown. */
+            else if (g_vp_miditrack.n && OPT(O_MTS_OCTAVE) && vp_is(&g_vp_miditrack, vp) &&
+                     f_int(comps[k] + OFF(O_MTS_OCTAVE), &T->pad_octave))
+                T->pad_octave = -1;
+        }
         if (!clips) continue;                                 /* an audio-only shape, say */
         uint64_t ps = clips + OFF(O_CLIPS_PLAYSTATE);
         if (f_int(ps + OFF(O_PS_MODE), &T->mode) || f_f64(ps + OFF(O_PS_START), &T->start_beats))
@@ -1594,17 +1608,18 @@ static void write_json(const move_model_t *m)
     if (!f) return;
     fprintf(f, "{\"master_db\":%.3f,\"master_valid\":%d,\"metronome\":%d,", m->master_db, m->master_valid, m->metronome_on);
     fprintf(f, "\"valid\":%d,\"doc_gen\":%u,\"clock_valid\":%d,\"playing\":%d,\"song_beats\":%.4f,\"tempo\":%.3f,"
-               "\"ts\":[%d,%d],\"step_resolution\":%d,\"step_beats\":%.5f,\"step_triplet\":%d,\"selected_track\":%d,\"tracks\":[",
+               "\"ts\":[%d,%d],\"step_resolution\":%d,\"step_beats\":%.5f,\"step_triplet\":%d,\"selected_track\":%d,"
+               "\"melodic_layout\":%d,\"tracks\":[",
             m->valid, m->doc_gen, m->clock_valid, m->playing, m->song_beats, m->tempo, m->ts_upper, m->ts_lower,
-            m->step_resolution, m->step_beats, m->step_triplet, m->selected_track);
+            m->step_resolution, m->step_beats, m->step_triplet, m->selected_track, m->melodic_layout);
     for (int t = 0; t < MM_TRACKS; t++) {
         const mm_track_t *T = &m->track[t];
         double pos = (T->playing_slot >= 0 && m->clock_valid)
                          ? mm_clip_position(&T->slot[T->playing_slot], T->start_beats, m->song_beats) : -1;
         fprintf(f, "%s{\"selected\":%d,\"muted\":%d,\"soloed\":%d,\"volume\":%.4f,\"pan\":%.4f,\"mode\":%d,"
-                   "\"drum_rack\":%d,\"playing_slot\":%d,\"start_beats\":%.4f,\"clip_pos\":%.4f,\"slots\":[",
+                   "\"drum_rack\":%d,\"pad_octave\":%d,\"playing_slot\":%d,\"start_beats\":%.4f,\"clip_pos\":%.4f,\"slots\":[",
                 t ? "," : "", T->selected, T->muted, T->soloed, T->volume, T->pan, T->mode, T->drum_rack,
-                T->playing_slot, T->start_beats, pos);
+                T->pad_octave, T->playing_slot, T->start_beats, pos);
         int first = 1;
         for (int s = 0; s < MM_SLOTS; s++) {
             const mm_clip_t *c = &T->slot[s];

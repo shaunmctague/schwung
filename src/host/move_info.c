@@ -71,7 +71,9 @@ void move_info_build(const move_model_t *m, int live, move_info_t *o)
         T->color_id = -1; T->type = -1;
         T->muted = T->soloed = T->selected = 255;
         T->volume_db = -1000.0f;
+        o->track2[t].pad_octave = -1;
     }
+    o->melodic_layout = -1;
     if (!o->valid) return;
 
     if (m->clock_valid) {
@@ -94,6 +96,7 @@ void move_info_build(const move_model_t *m, int live, move_info_t *o)
     if (m->groove >= 0 && isfinite(m->groove)) o->groove = (float)m->groove;
     if (m->master_valid && isfinite(m->master_db)) o->master_db = (float)m->master_db;
     copy_str(o->scale, sizeof o->scale, m->scale);
+    if (m->melodic_layout == 0 || m->melodic_layout == 1) o->melodic_layout = (int8_t)m->melodic_layout;
     for (int t = 0; t < MOVE_INFO_TRACKS && t < MM_TRACKS; t++) {
         const mm_track_t *S = &m->track[t];
         move_info_track_t *T = &o->track[t];
@@ -101,6 +104,7 @@ void move_info_build(const move_model_t *m, int live, move_info_t *o)
         if (S->color_id >= 0 && S->color_id < 32768) T->color_id = (int16_t)S->color_id;
         if (S->type >= 0 && S->type < 127) T->type = (int8_t)S->type;
         T->selected = S->selected ? 1 : 0;
+        if (S->pad_octave >= 0 && S->pad_octave < 127) o->track2[t].pad_octave = (int8_t)S->pad_octave;
         if (S->mixer_valid) {
             T->muted = S->muted ? 1 : 0;
             T->soloed = S->soloed ? 1 : 0;
