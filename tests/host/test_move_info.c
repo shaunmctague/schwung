@@ -25,11 +25,13 @@ static move_model_t model(void)
     m.tempo = 120.0; m.ts_upper = 7; m.ts_lower = 8; m.metronome_on = 1;
     m.master_valid = 1; m.master_db = -6.0; m.selected_track = 2;
     m.groove = 0.25; m.clock_sync = 0; m.input_monitor = 1; m.root_note = 9;
-    strcpy(m.scale, "Dorian"); m.global_quant = 4;
+    strcpy(m.scale, "Dorian"); m.global_quant = 4; m.melodic_layout = 1;
     for (int t = 0; t < MM_TRACKS; t++) {
         m.track[t].mixer_valid = 1; m.track[t].volume = -3.0 * t; m.track[t].color_id = 10 + t;
         m.track[t].type = 1; m.track[t].selected = (t == 2);
+        m.track[t].pad_octave = 4;
     }
+    m.track[0].pad_octave = 5; m.track[1].pad_octave = -1;   /* +1, and an audio track */
     m.track[1].muted = 1; m.track[3].soloed = 1;
     strcpy(m.track[0].name, "Drums");
     return m;
@@ -49,6 +51,16 @@ static void test_build(void)
     CHECK(strcmp(o.track[0].name, "Drums") == 0 && o.track[0].color_id == 10 && o.track[0].type == 1);
     CHECK(o.track[1].muted == 1 && o.track[3].soloed == 1 && o.track[2].selected == 1);
     CHECK(fabsf(o.track[3].volume_db + 9.0f) < 1e-6);
+    /* version 2: the pad layout inputs */
+    CHECK(MOVE_INFO_HAS_V2(&o) && o.melodic_layout == 1);
+    CHECK(o.track2[0].pad_octave == 5 && o.track2[1].pad_octave == -1 && o.track2[2].pad_octave == 4);
+    m.melodic_layout = 0;
+    move_info_build(&m, 1, &o);
+    CHECK(o.melodic_layout == 0);                        /* Chromatic */
+    m.melodic_layout = 7;                                /* not a value Move uses */
+    move_info_build(&m, 1, &o);
+    CHECK(o.melodic_layout == -1);
+    m = model();
 
     /* Unknowns are explicit, never 0 that reads as a real value. */
     m.groove = -1; m.clock_sync = 255; m.root_note = -1; m.global_quant = -1; m.scale[0] = 0;
@@ -58,11 +70,15 @@ static void test_build(void)
     CHECK(o.global_quant_name[0] == 0 && o.scale[0] == 0 && o.playing == 255 && o.song_beats < 0);
     CHECK(o.master_db <= -1000 && o.track[0].muted == 255 && o.track[0].volume_db <= -1000);
     CHECK(o.track[0].color_id == -1);
+    m.melodic_layout = -1; m.track[2].pad_octave = -1;
+    move_info_build(&m, 1, &o);
+    CHECK(o.melodic_layout == -1 && o.track2[2].pad_octave == -1);
 
     /* Not live: everything unknown, whatever the model held. */
     m = model();
     move_info_build(&m, 0, &o);
     CHECK(o.valid == 0 && o.tempo == 0 && o.root_note == -1 && o.scale[0] == 0 && o.track[0].name[0] == 0);
+    CHECK(o.melodic_layout == -1 && o.track2[0].pad_octave == -1);
 }
 
 /* The OLD module's view: the struct as version 1 laid it out, but pretend the
@@ -90,6 +106,27 @@ static void test_publish_and_compat(void)
     m.root_note = 2;
     move_info_publish(&m, 1);
     CHECK(schwung_move_info(&got, sizeof got) == 1 && got.changes == c1 + 1 && got.root_note == 2);
+
+    /* A VERSION-1 module: it knows the struct only up to the end of track[].
+     * It must get every v1 field, unmoved, and nothing past its size. */
+    {
+        const size_t v1 = offsetof(move_info_t, melodic_layout);
+        unsigned char buf[sizeof(move_info_t) + 8];
+        memset(buf, 0xCD, sizeof buf);
+        CHECK(schwung_move_info((move_info_t *)buf, v1) == 1);
+        const move_info_t *g = (const move_info_t *)buf;
+        CHECK(g->root_note == 2 && strcmp(g->scale, "Dorian") == 0 && g->track[3].soloed == 1);
+        CHECK(buf[v1] == 0xCD);                          /* the v2 tail is not written */
+    }
+    /* A VERSION-2 module on a VERSION-1 host: the tail is zero and size says
+     * so -- MOVE_INFO_HAS_V2 must refuse it (0 would read as "Chromatic"). */
+    {
+        move_info_t old = got;
+        old.size = (uint32_t)offsetof(move_info_t, melodic_layout);
+        memset((char *)&old + old.size, 0, sizeof old - old.size);
+        CHECK(!MOVE_INFO_HAS_V2(&old));
+        CHECK(MOVE_INFO_HAS_V2(&got));
+    }
 
     /* An older reader asks for fewer bytes: only its prefix is written. */
     char small[40];
@@ -127,7 +164,12 @@ int main(void)
     /* The public layout is a contract with module binaries: pin it. */
     CHECK(offsetof(move_info_t, size) == 0 && offsetof(move_info_t, version) == 4);
     CHECK(offsetof(move_info_t, tempo) == 24 && offsetof(move_info_t, song_beats) == 88);
-    CHECK(sizeof(move_info_track_t) == 44 && sizeof(move_info_t) == 272);
+    CHECK(sizeof(move_info_track_t) == 44);
+    /* Version 1's layout is FROZEN: every v1 field where v1 put it. Version 2
+     * only appends, starting exactly where version 1 ended (272). */
+    CHECK(offsetof(move_info_t, track) == 96 && offsetof(move_info_t, melodic_layout) == 272);
+    CHECK(offsetof(move_info_t, track2) == 276 && sizeof(move_info_t) == 296);   /* 8-aligned (song_beats) */
+    CHECK(MOVE_INFO_VERSION == 2);
     test_build();
     test_publish_and_compat();
     if (fails) { printf("test_move_info: %d FAILED\n", fails); return 1; }

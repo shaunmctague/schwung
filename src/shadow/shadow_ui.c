@@ -3391,6 +3391,9 @@ static JSValue js_host_get_move_info(JSContext *ctx, JSValueConst this_val,
     JS_SetPropertyStr(ctx, o, "masterDb", JS_NewFloat64(ctx, mi.master_db));
     JS_SetPropertyStr(ctx, o, "songBeats", JS_NewFloat64(ctx, mi.song_beats));
     JS_SetPropertyStr(ctx, o, "scale", JS_NewStringLen(ctx, mi.scale, strnlen(mi.scale, sizeof mi.scale)));
+    /* Version 2 fields: -1 (unknown) when the writer predates them. */
+    const int v2 = MOVE_INFO_HAS_V2(&mi);
+    JS_SetPropertyStr(ctx, o, "melodicLayout", JS_NewInt32(ctx, v2 ? mi.melodic_layout : -1));
     JSValue tracks = JS_NewArray(ctx);
     for (int t = 0; t < MOVE_INFO_TRACKS; t++) {
         const move_info_track_t *T = &mi.track[t];
@@ -3402,6 +3405,7 @@ static JSValue js_host_get_move_info(JSContext *ctx, JSValueConst this_val,
         JS_SetPropertyStr(ctx, to, "soloed", JS_NewInt32(ctx, T->soloed));
         JS_SetPropertyStr(ctx, to, "selected", JS_NewInt32(ctx, T->selected));
         JS_SetPropertyStr(ctx, to, "volumeDb", JS_NewFloat64(ctx, T->volume_db));
+        JS_SetPropertyStr(ctx, to, "padOctave", JS_NewInt32(ctx, v2 ? mi.track2[t].pad_octave : -1));
         JS_SetPropertyUint32(ctx, tracks, (uint32_t)t, to);
     }
     JS_SetPropertyStr(ctx, o, "tracks", tracks);

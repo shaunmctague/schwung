@@ -608,6 +608,13 @@ follow and lanes. Measured on 2.1.0:
 | launch quantization | `Song.mGlobalQuantization` | `LaunchQuantization` enum; names read from the firmware's EnumClass (0 none, 1 eightBars, 2 fourBars, 3 twoBars, 4 bar, 5 half, 6 halfTriplet, 7 quarter, 8 quarterTriplet, 9 eighth, 10 eighthTriplet, 11 sixteenth, 12 sixteenthTriplet, 13 thirtySecondth) |
 | track type | `Track.mTrackType` | `TrackType`: 0 master, 1 player, 2 return |
 | track name / colour | `Track.mLabel` → `Label.mName` (Blob), `Label.mColorId` (Int) | "" when unnamed; palette index |
+| In-Key / Chromatic | `Song.mMelodicLayoutMode` | Enum: 1 In-Key, 0 Chromatic (measured 2026-12-05) |
+| pad octave | `MidiTrackState.mUiOctaveIndex`, a Track component beside Clips | Int: 4 at a melodic track's default, +1 per Octave-up (measured 2026-12-05); audio tracks have none |
+
+**Octaves vs 4ths is NOT in the document.** Switching it changed nothing in the
+live model (a full `fdump.py` diff came back empty) and nothing in `Song.abl`;
+Move stores it device-wide in `/data/UserData/settings/Settings.json`
+(`"melodicLayout": "octaves"` / `"fourths"`), rewritten the moment it changes.
 
 Blobs are guarded word by word (`f_blob`), so a rename re-walks at once even
 when the bytes are rewritten in place. Published from the reader's tick hook

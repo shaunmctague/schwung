@@ -1533,8 +1533,20 @@ if (move_info_read(&mi) && mi.valid) {
      * mi.midi_clock_sync, mi.input_monitoring, mi.playing, mi.song_beats,
      * mi.selected_track, mi.master_db, and per track: name, color_id, type,
      * muted, soloed, selected, volume_db */
+    if (MOVE_INFO_HAS_V2(&mi)) {
+        /* version 2: what decides which pitch each pad plays --
+         * mi.melodic_layout (1 In-Key, 0 Chromatic) and per track
+         * mi.track2[t].pad_octave (Move's +/- octave; 4 = default) */
+    }
 }
 ```
+
+**Which pitch a pad plays** depends on Move's key and scale, `melodic_layout`
+(In-Key / Chromatic), the track's `pad_octave`, and one setting that is not in
+the set at all: **octaves vs 4ths is device-wide**, stored by Move in
+`/data/UserData/settings/Settings.json` as `"melodicLayout": "octaves"` or
+`"fourths"`. Read that file when you need it (Move rewrites it as soon as the
+setting changes).
 
 - **Inside MoveOriginal** (chain synths/FX, Master FX, overtake DSP) the read is
   a seqlock copy out of a page the shim already mapped — no syscalls, safe in
@@ -1550,7 +1562,8 @@ if (move_info_read(&mi) && mi.valid) {
   are Move's own; the firmware's names are passed through as Move spells them.
 - **Compatibility is by size.** The struct starts with `size` and `version`
   and only ever grows at the end; a reader copies what it knows and the rest
-  is zero. An old module on a new Schwung and a new module on an old Schwung
+  is zero. Test `MOVE_INFO_HAS_V2(&mi)` before reading a version-2 field: on
+  an older host they read 0, which would look like "Chromatic" and octave 0. An old module on a new Schwung and a new module on an old Schwung
   both work — `move_info_read()` returns 0 on a Schwung that does not publish
   it, and never crashes.
 
