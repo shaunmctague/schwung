@@ -91,6 +91,10 @@ static void* v2_create_instance(const char *module_dir, const char *config_json)
     inst->loaded_receive_channel = PATCH_CHANNEL_UNSET;
     inst->loaded_forward_channel = PATCH_CHANNEL_UNSET;
 
+    /* calloc would say 0, and 0 is To Move = Same (inject into Move). A new
+     * slot injects nothing until told to. */
+    inst->to_move = TO_MOVE_OFF;
+
     /* No note has been played into the synth yet. calloc would say 0, which is
      * a real note number (C-1) and would name a voice nobody selected. */
     inst->synth_last_note = -1;
@@ -567,7 +571,7 @@ static void v2_set_param_impl(void *instance, const char *key, const char *val) 
             /* Preserve channel settings for getter fallback (current_patch == -1) */
             inst->loaded_receive_channel = temp_patch.receive_channel;
             inst->loaded_forward_channel = temp_patch.forward_channel;
-            inst->midi_fx_pre_mode = temp_patch.midi_fx_pre_mode ? 1 : 0;
+            chain_set_to_move(inst, chain_patch_to_move(&temp_patch));
             inst->knob_cc_out = temp_patch.knob_cc_out ? 1 : 0;
             knob_emit_cc_out_all(inst);
             /* Check for "modified" field to restore dirty state */
@@ -653,19 +657,18 @@ static void v2_set_param_impl(void *instance, const char *key, const char *val) 
             if (new_mode) knob_emit_cc_out_all(inst);
         }
     }
+    else if (strcmp(key, "to_move") == 0) {
+        /* -1 Off, 0 Same (the receive channel), 1-16 a channel. Any change
+         * clears the in-flight Pre-mode bookkeeping: see chain_set_to_move. */
+        if (chain_set_to_move(inst, val ? atoi(val) : TO_MOVE_OFF)) inst->dirty = 1;
+    }
     else if (strcmp(key, "midi_fx_pre_mode") == 0) {
-        int new_mode = (val && atoi(val)) ? 1 : 0;
-        if (new_mode != inst->midi_fx_pre_mode) {
-            inst->midi_fx_pre_mode = new_mode;
-            inst->dirty = 1;
-            /* Toggling clears any in-flight refcount so a stale echo can't
-             * orphan a future note-on once Pre is re-enabled. The pad-held
-             * set also resets — off→on re-enters Pre with clean state; on→off
-             * means we stop tracking anyway (but a leftover count would
-             * suppress the first inject after a later toggle-on). */
-            memset(inst->pre_injected_notes, 0, sizeof(inst->pre_injected_notes));
-            memset(inst->pre_pad_held, 0, sizeof(inst->pre_pad_held));
-            inst->pre_delay_count = 0;  /* drop any buffered clock-driven inject */
+        /* LEGACY spelling, still written by older tools and patches: the flag
+         * only ever meant Off or "on the receive channel". It never overrides
+         * a channel already chosen with to_move while staying on. */
+        int on = (val && atoi(val)) ? 1 : 0;
+        if (on != inst->midi_fx_pre_mode) {
+            if (chain_set_to_move(inst, chain_to_move_from_pre_mode(on))) inst->dirty = 1;
         }
     }
     /* Master preset commands */
@@ -1119,6 +1122,9 @@ static int v2_get_param_impl(void *instance, const char *key, char *buf, int buf
     }
     if (strcmp(key, "knob_cc_out") == 0) {
         return snprintf(buf, buf_len, "%d", inst->knob_cc_out ? 1 : 0);
+    }
+    if (strcmp(key, "to_move") == 0) {
+        return snprintf(buf, buf_len, "%d", inst->to_move);
     }
     if (strcmp(key, "midi_fx_pre_mode") == 0) {
         return snprintf(buf, buf_len, "%d", inst->midi_fx_pre_mode ? 1 : 0);
