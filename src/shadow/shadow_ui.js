@@ -6262,7 +6262,7 @@ const CHAIN_SETTINGS_ITEMS = [
     { key: "slot:receive_channel", label: "Recv Ch", type: "int", min: 0, max: 16, step: 1 },
     { key: "slot:forward_channel", label: "Fwd Ch", type: "int", min: -2, max: 15, step: 1 },  // -2 = passthrough, -1 = auto, 0-15 = ch 1-16
     { key: "slot:transpose", label: "Transpose", type: "int", min: -12, max: 12, step: 1 },
-    { key: "midi_fx_pre_mode", label: "MIDI FX", type: "int", min: 0, max: 1, step: 1 },  // 0 = Post (slot synth only), 1 = Pre (also inject to Move native)
+    { key: "to_move", label: "To Move", type: "int", min: -1, max: 16, step: 1 },  // -1 = Off (slot synth only), 0 = Same (also inject to Move on Recv Ch), 1-16 = on that channel
     { key: "mpe_mode", label: "MPE Mode", type: "int", min: 0, max: 1, step: 1 },
     { key: "lfo1", label: "LFO 1", type: "action" },
     { key: "lfo2", label: "LFO 2", type: "action" },
@@ -10851,9 +10851,18 @@ function buildSlotPatchJson(slotIndex, name, forAutosave, moduleChanged) {
     if (recvCh !== null) patch.receive_channel = parseInt(recvCh);
     if (fwdCh !== null) patch.forward_channel = parseInt(fwdCh);
 
-    /* Include MIDI FX placement (Pre/Post) */
-    const preMode = getSlotParam(slotIndex, "midi_fx_pre_mode");
-    if (preMode !== null) patch.midi_fx_pre_mode = parseInt(preMode) ? 1 : 0;
+    /* Include To Move (-1 Off, 0 Same as Recv, 1-16 a channel). The old
+     * midi_fx_pre_mode flag is written alongside it so a slot saved here still
+     * injects (on the receive channel, all it ever could) on a Schwung from
+     * before To Move; this version reads to_move and ignores the flag. */
+    const toMove = getSlotParam(slotIndex, "to_move");
+    if (toMove !== null) {
+        const tm = parseInt(toMove);
+        if (Number.isFinite(tm)) {
+            patch.to_move = Math.max(-1, Math.min(16, tm));
+            patch.midi_fx_pre_mode = patch.to_move >= 0 ? 1 : 0;
+        }
+    }
 
     /* Include Knob CC Out. Without this the setting is runtime-only and does
      * not survive a reboot or a patch load, which makes it useless for the
@@ -17929,8 +17938,10 @@ function getChainSettingValue(slot, setting) {
         if (n === 0) return "0 st";
         return `${n > 0 ? "+" : ""}${n} st`;
     }
-    if (setting.key === "midi_fx_pre_mode") {
-        return parseInt(val) ? "Schw+Move" : "Schw";
+    if (setting.key === "to_move") {
+        const n = parseInt(val);
+        if (!Number.isFinite(n) || n < 0) return "Off";
+        return n === 0 ? "Same as Recv" : `Ch ${n}`;
     }
     return String(val);
 }

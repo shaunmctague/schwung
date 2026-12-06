@@ -1695,7 +1695,7 @@ const NOSPLIT_STATE = { "synth_module": "sf2" };
 const SLOT_VALUES = {
   "slot:volume": "1.00", "slot:muted": "0", "slot:soloed": "0",
   "slot:receive_channel": "1", "slot:forward_channel": "-1",
-  "slot:transpose": "0", "midi_fx_pre_mode": "0",
+  "slot:transpose": "0", "to_move": "-1",
   /* The slot sends, stored by the CHAIN under the slot-level "buses:" route --
      not "slot:", which is why they are spelled out here rather than picked up
      by a prefix. One non-zero so the render shows a level and not just a zero

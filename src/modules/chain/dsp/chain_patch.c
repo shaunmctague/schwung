@@ -879,6 +879,7 @@ int v2_parse_patch_file(chain_instance_t *inst, const char *path, patch_info_t *
     /* Mark channel fields as absent; json_get_int only overwrites if present. */
     patch->receive_channel = PATCH_CHANNEL_UNSET;
     patch->forward_channel = PATCH_CHANNEL_UNSET;
+    patch->to_move = PATCH_CHANNEL_UNSET;
 
     /* Parse name */
     json_get_string(json, "name", patch->name, MAX_NAME_LEN);
@@ -1467,8 +1468,12 @@ int v2_parse_patch_file(chain_instance_t *inst, const char *path, patch_info_t *
     json_get_int(json, "receive_channel", &patch->receive_channel);
     json_get_int(json, "forward_channel", &patch->forward_channel);
 
-    /* Parse midi_fx_pre_mode (top-level; absence = Post). */
+    /* To Move (top-level). A patch from before it existed has only the
+     * midi_fx_pre_mode flag: chain_patch_to_move() reads that when to_move is
+     * absent. Absent both = Off. */
     json_get_int(json, "midi_fx_pre_mode", &patch->midi_fx_pre_mode);
+    patch->to_move = PATCH_CHANNEL_UNSET;
+    json_get_int(json, "to_move", &patch->to_move);
 
     /* Parse knob_cc_out (top-level; absence = off). */
     json_get_int(json, "knob_cc_out", &patch->knob_cc_out);
@@ -1784,7 +1789,7 @@ int v2_load_patch(chain_instance_t *inst, int patch_idx) {
     int rc = v2_load_from_patch_info(inst, &inst->patches[patch_idx]);
     if (rc == 0) {
         inst->current_patch = patch_idx;
-        inst->midi_fx_pre_mode = inst->patches[patch_idx].midi_fx_pre_mode ? 1 : 0;
+        chain_set_to_move(inst, chain_patch_to_move(&inst->patches[patch_idx]));
         inst->knob_cc_out = inst->patches[patch_idx].knob_cc_out ? 1 : 0;
         /* A patch load moves every mapped knob at once, with no per-knob event
          * for a control surface to have observed. Without this the motors keep

@@ -52,7 +52,7 @@ export const SLOT_SETTINGS = [
     { key: "slot:receive_channel", label: "Recv Ch", type: "int", min: 0, max: 16, step: 1 },
     { key: "slot:forward_channel", label: "Fwd Ch", type: "int", min: -2, max: 15, step: 1 },
     { key: "slot:transpose", label: "Transpose", type: "int", min: -12, max: 12, step: 1 },
-    { key: "midi_fx_pre_mode", label: "MIDI FX", type: "int", min: 0, max: 1, step: 1 },
+    { key: "to_move", label: "To Move", type: "int", min: -1, max: 16, step: 1 },  // -1 = Off (slot synth only), 0 = Same (also inject to Move on Recv Ch), 1-16 = on that channel
     { key: "mpe_mode", label: "MPE Mode", type: "int", min: 0, max: 1, step: 1 },
     /* Automation lanes. The third form of this screen (CHAIN_SETTINGS_ITEMS)
      * and the knob grid's Actions menu carry the same row and reach the same
@@ -145,8 +145,10 @@ export function getSlotSettingValue(slot, setting) {
         if (n === 0) return "0 st";
         return `${n > 0 ? "+" : ""}${n} st`;
     }
-    if (setting.key === "midi_fx_pre_mode") {
-        return parseInt(val) ? "Schw+Move" : "Schw";
+    if (setting.key === "to_move") {
+        const n = parseInt(val);
+        if (!Number.isFinite(n) || n < 0) return "Off";
+        return n === 0 ? "Same as Recv" : `Ch ${n}`;
     }
     return val;
 }

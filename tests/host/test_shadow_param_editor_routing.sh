@@ -505,7 +505,7 @@ function gotoSlotFor(name) {
   const slotStore = {
     "slot:volume": "1.00", "slot:muted": "0", "slot:soloed": "0",
     "slot:transpose": "0", "slot:receive_channel": "1",
-    "slot:forward_channel": "-1", "midi_fx_pre_mode": "0",
+    "slot:forward_channel": "-1", "to_move": "-1",
   };
   const prevGet = globalThis.shadow_get_param, prevSet = globalThis.shadow_set_param;
   globalThis.shadow_get_param = (slot, key) => (key in slotStore ? slotStore[key] : getParam(key));
@@ -521,7 +521,7 @@ function gotoSlotFor(name) {
     const p0 = V.currentParamPage();
     if (!p0 || p0.kind !== "knobs") fail("slot settings page 1 should be a knob grid, got " + (p0 && p0.kind));
     for (const want of ["volume", "muted", "soloed", "transpose",
-                        "receive_channel", "forward_channel", "midi_fx_pre_mode", "mpe_mode"]) {
+                        "receive_channel", "forward_channel", "to_move", "mpe_mode"]) {
       if (!((p0 && p0.keys) || []).includes(want)) {
         fail("slot grid page 1 is missing " + want + ": " + JSON.stringify(p0 && p0.keys));
       }
