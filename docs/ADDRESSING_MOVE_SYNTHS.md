@@ -24,7 +24,7 @@ still reach a Schwung slot whose `recv` is set to match.
 
 | Path | Use when | Limitation |
 |------|----------|------------|
-| **Chain MIDI FX with Schw+Move** | Your MIDI FX transforms a pad-driven stream (chord, scale-quantizer, harmonizer) and you want Move's track to play the transformed result additively | Single-pad continuous generators (arp on a single held pitch) can't be reliably disambiguated from pad releases — the held pitch stays silent on Move native. Works cleanly when FX output pitches differ from the held pad. |
+| **Chain MIDI FX with To Move** | Your MIDI FX transforms a played stream (chord, scale-quantizer, harmonizer, arpeggiator) and you want a Move track to play the result | With **To Move = Same as Recv** (the pads are on the track the slot injects into), a held pitch is never injected — Move is already sounding the pad — so an arp on held notes stays silent on Move native; works cleanly when FX output pitches differ from the held pad. With **To Move on a channel the slot does not receive** (one track drives the slot, another plays it) nothing is skipped. See "To Move" below. |
 | **Tool / overtake with direct inject** | Your module generates MIDI on its own clock (step sequencer, euclidean generator, arpeggiator-as-tool, drum machine) — no pad-echo conflict | None specific to injection. Standard rate limits still apply. |
 
 Both paths share the same underlying shim infrastructure
@@ -215,7 +215,7 @@ globalThis.init = function() {
 };
 ```
 
-## Writing a chain MIDI FX that hits Move (Schw+Move)
+## Writing a chain MIDI FX that hits Move (To Move)
 
 If your MIDI FX reacts to pad/keyboard input and produces transformed
 output (chord, scale-quantizer, arpeggiator, etc.), it's a chain MIDI
@@ -223,13 +223,51 @@ FX, not a tool. Nothing special needed in the module itself — the slot
 handles everything:
 
 1. User loads your MIDI FX on a slot
-2. User toggles **MIDI FX = Schw+Move** in the slot's settings
-3. Chain host injects every one of your MIDI FX's output messages into
-   Move's MIDI_IN on the slot's forward channel
+2. User sets **To Move** in the slot's settings (the knob beside Recv and
+   Fwd; "To Move" in the list)
+3. Chain host injects your MIDI FX's output messages into Move's MIDI_IN on
+   the chosen channel, and every Move track whose MIDI In is that channel
+   plays them
 
 Your MIDI FX module's `process_midi` / `tick` callbacks behave exactly
-the same in Post and Pre mode — the only difference is whether the host
+the same whatever To Move says — the only difference is whether the host
 also injects to Move behind the scenes.
+
+### To Move: Off, Same as Recv, or a channel
+
+One slot setting, stored as `to_move` in the slot's patch (`chain_to_move.h`):
+
+| Value | Stored | What happens |
+|---|---|---|
+| **Off** | -1 | MIDI FX output goes to the slot's synth only. |
+| **Same as Recv** | 0 | Also injected into Move on the slot's receive channel. This is what the old "MIDI FX: Schw+Move" (`midi_fx_pre_mode: 1`) did, unchanged. |
+| **Ch 1–16** | 1–16 | Also injected into Move on that channel. |
+
+**Same as Recv** is for pads on the track the slot plays. Move echoes an
+injected note back out on its channel, and that is the channel the slot
+listens on, so the slot must drop those echoes (a per-pitch count) and must
+not inject a pitch a pad is holding (Move is already sounding it; injecting
+would also leave the count unbalanced and eat the pad's real note-off). A
+chord FX loses only its root, which Move plays itself. An arpeggiator on held
+notes has nothing left to send.
+
+**A channel the slot does not receive** is for one Move track driving the
+slot while another plays it: track 1's MIDI Out and the slot's Recv on, say,
+channel 5 (which no Move track listens to by default), To Move on channel 2.
+The echo comes back on channel 2, where this slot is not listening, so
+nothing is counted, nothing is filtered and nothing is skipped — every
+message is injected, held pitches and chord roots included. Two conditions:
+
+- A slot that receives **All** channels hears every echo, so it is never
+  treated this way: it keeps the guarded behaviour whatever channel it
+  injects on.
+- Another slot whose Recv is the To Move channel receives the echoes as
+  played notes, like any other note on that channel.
+
+A patch saved before To Move existed carries only `midi_fx_pre_mode`; it loads
+as Off (0) or Same as Recv (1). Saving writes both, so the slot still injects
+on an older Schwung. Covered by `tests/host/test_chain_to_move.sh` (the rule)
+and `tests/host/test_chain_to_move_route.sh` (the real inject paths).
 
 **Do make sure your MIDI FX preserves the channel** on output messages
 (see `src/modules/midi_fx/arp/dsp/arp.c` for the pattern) — hardcoding

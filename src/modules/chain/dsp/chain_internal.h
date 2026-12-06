@@ -27,6 +27,7 @@
 #include <malloc.h>
 
 #include "chain_idle_tick.h"
+#include "chain_to_move.h"
 
 /* Sentinel for "channel field not present in patch file".
  * Distinguishes genuine absence from the legal 0 values used by
@@ -380,7 +381,10 @@ typedef struct {
     int knob_mapping_count;
     int receive_channel;   /* PATCH_CHANNEL_UNSET=absent, 0=All, 1-16=specific channel */
     int forward_channel;   /* PATCH_CHANNEL_UNSET=absent, -2=passthrough, -1=auto, 0-15=channel */
-    int midi_fx_pre_mode;  /* 0 = Post (default), 1 = Pre (additive inject to Move MIDI_IN) */
+    int midi_fx_pre_mode;  /* LEGACY, read only: 0 = Post, 1 = Pre. Patches written
+                            * before to_move carry this instead (chain_to_move.h). */
+    int to_move;           /* PATCH_CHANNEL_UNSET=absent; -1 Off, 0 Same (the receive
+                            * channel), 1-16 = inject into Move on that channel */
     int knob_cc_out;       /* 0 = off (default), 1 = echo chain-knob changes out
                             * as CC 102-109 on the slot's recv channel */
     lfo_state_t lfos[LFO_COUNT];  /* LFO configuration */
@@ -1151,10 +1155,16 @@ typedef struct chain_instance {
     int loaded_receive_channel;   /* PATCH_CHANNEL_UNSET=absent, 0=All, 1-16=specific */
     int loaded_forward_channel;   /* PATCH_CHANNEL_UNSET=absent, -2=passthrough, -1=auto, 0-15=channel */
 
-    /* MIDI FX placement: 0 = Post (default, output goes to slot synth only),
-     * 1 = Pre (output also injected into Move's MIDI_IN cable 0 so Move's
-     * native instrument on the slot's forward_channel plays it additively).
-     * Only meaningful when a MIDI FX is loaded. */
+    /* To Move (chain_to_move.h): -1 Off (MIDI FX output goes to the slot synth
+     * only), 0 Same (also injected into Move's MIDI_IN on the slot's receive
+     * channel, so the Move track listening there plays it additively), 1-16
+     * (injected on that channel instead). Only meaningful when a MIDI FX is
+     * loaded.
+     *
+     * midi_fx_pre_mode is DERIVED from it (to_move != Off) and kept because
+     * every "is this slot injecting into Move" test reads it; set both through
+     * chain_set_to_move() and nowhere else. */
+    int to_move;
     int midi_fx_pre_mode;
     int knob_cc_out;
 
@@ -1335,6 +1345,31 @@ static inline int chain_params_answer_is_useful(const char *buf, int result) {
         return 1;
     }
     return 0;
+}
+
+/* The one place a slot's To Move setting changes. Keeps midi_fx_pre_mode in
+ * step, and clears the Pre-mode bookkeeping whenever the setting moves: a
+ * count left over from the old channel would eat a real note-off as an echo,
+ * or suppress the first inject, on the new one. Returns 1 if it changed. */
+static inline int chain_set_to_move(chain_instance_t *inst, int to_move) {
+    if (!inst) return 0;
+    to_move = chain_to_move_clamp(to_move);
+    int pre = chain_to_move_on(to_move);
+    if (to_move == inst->to_move && pre == inst->midi_fx_pre_mode) return 0;
+    inst->to_move = to_move;
+    inst->midi_fx_pre_mode = pre;
+    memset(inst->pre_injected_notes, 0, sizeof(inst->pre_injected_notes));
+    memset(inst->pre_pad_held, 0, sizeof(inst->pre_pad_held));
+    inst->pre_delay_count = 0;  /* drop any buffered clock-driven inject */
+    return 1;
+}
+
+/* What a parsed patch asks for: to_move when it has one, else the legacy
+ * midi_fx_pre_mode flag (0 = Off, 1 = Same). */
+static inline int chain_patch_to_move(const patch_info_t *p) {
+    if (!p) return TO_MOVE_OFF;
+    if (p->to_move != PATCH_CHANNEL_UNSET) return chain_to_move_clamp(p->to_move);
+    return chain_to_move_from_pre_mode(p->midi_fx_pre_mode);
 }
 
 static inline void chain_free_position_storage(chain_instance_t *inst) {
