@@ -27,7 +27,7 @@ function makeSlot(over) {
   const store = Object.assign({
     "slot:volume": "1.00", "slot:muted": "0", "slot:soloed": "0",
     "slot:transpose": "0", "slot:receive_channel": "1",
-    "slot:forward_channel": "-1", "midi_fx_pre_mode": "0",
+    "slot:forward_channel": "-1", "to_move": "-1",
   }, over || {});
   const state = { store, mpe: false, mpeCalls: [], preset: false,
                   describeCalls: [], targets: {} };
@@ -118,7 +118,7 @@ function makeSlot(over) {
 
   const keys = grids[0].keys || [];
   for (const want of ["volume", "muted", "soloed", "transpose",
-                      "receive_channel", "forward_channel", "midi_fx_pre_mode", "mpe_mode"]) {
+                      "receive_channel", "forward_channel", "to_move", "mpe_mode"]) {
     if (!keys.includes(want)) fail("value page is missing " + want);
   }
 
@@ -167,11 +167,37 @@ function makeSlot(over) {
   io.setParam("slot:volume", "2.5");
   if (store["slot:volume"] !== "2.5") fail("volume must write slot:volume, got " + JSON.stringify(store));
   if (io.getParam("slot:volume") !== "2.5") fail("volume did not read back");
-  /* bare */
-  io.setParam("slot:midi_fx_pre_mode", "1");
-  if (store["midi_fx_pre_mode"] !== "1") fail("midi_fx_pre_mode must write the BARE key, got " + JSON.stringify(store));
-  if ("slot:midi_fx_pre_mode" in store) fail("midi_fx_pre_mode must not write a slot: key");
-  if (io.getParam("slot:midi_fx_pre_mode") !== "1") fail("midi_fx_pre_mode did not read back");
+  /* bare, and OFFSET: To Move is stored -1 Off, 0 Same, 1..16 a channel, and
+     the grid drives it by option index from 0 (Off, Same, Ch 1 .. Ch 16). */
+  if (io.getParam("slot:to_move") !== "0") fail("to_move stored -1 (Off) must read as index 0, got " + io.getParam("slot:to_move"));
+  io.setParam("slot:to_move", "1");                      /* index 1 = Same as Recv */
+  if (store["to_move"] !== "0") fail("to_move index 1 (Same) must write the BARE key as 0, got " + JSON.stringify(store));
+  if ("slot:to_move" in store) fail("to_move must not write a slot: key");
+  if (io.getParam("slot:to_move") !== "1") fail("to_move did not read back");
+  io.setParam("slot:to_move", "3");                      /* index 3 = Ch 2 */
+  if (store["to_move"] !== "2") fail("to_move index 3 must store channel 2, got " + store["to_move"]);
+  io.setParam("slot:to_move", "17");                     /* index 17 = Ch 16 */
+  if (store["to_move"] !== "16") fail("to_move index 17 must store channel 16, got " + store["to_move"]);
+  io.setParam("slot:to_move", "0");                      /* index 0 = Off */
+  if (store["to_move"] !== "-1") fail("to_move index 0 must store -1 (Off), got " + store["to_move"]);
+  /* an unreadable value must show Off, never Same (which injects into Move) */
+  store["to_move"] = "";
+  if (io.getParam("slot:to_move") !== "0") fail("an unreadable to_move must read as Off, got " + io.getParam("slot:to_move"));
+  store["to_move"] = "-1";
+  if ("midi_fx_pre_mode" in store) fail("the grid must not write the legacy midi_fx_pre_mode key");
+  {
+    const p = SG.allSlotGridParams().find((q) => q.key === "to_move");
+    if (!p) fail("no to_move param");
+    else {
+      if (p.name !== "To Move" || p.short_name !== "To Mv") fail("to_move is named To Move / To Mv, got " + p.name + " / " + p.short_name);
+      if (p.options.length !== 18 || p.options[0] !== "Off" || p.options[1] !== "Same as Recv" || p.options[2] !== "Ch 1" || p.options[17] !== "Ch 16")
+        fail("to_move options are Off, Same as Recv, Ch 1..16: " + JSON.stringify(p.options));
+      if (p.short_options.length !== 18 || p.short_options[0] !== "OFF" || p.short_options[1] !== "SAM")
+        fail("to_move short options: " + JSON.stringify(p.short_options));
+      if (SG.TO_MOVE_OFFSET !== 1) fail("TO_MOVE_OFFSET must be 1 (-1 Off is index 0)");
+    }
+    if (SG.allSlotGridParams().some((q) => q.key === "midi_fx_pre_mode")) fail("midi_fx_pre_mode must be gone from the grid");
+  }
   /* chain-routed. A slot send is stored by the CHAIN, under the slot-level
      "buses:" route, and neither a bare nor a "slot:" spelling reaches it. */
   io.setParam("slot:send_a", "64");
@@ -434,7 +460,7 @@ function makeSlot(over) {
     ["transpose", "slot:transpose"],
     ["receive_channel", "slot:receive_channel"],
     ["forward_channel", "slot:forward_channel"],
-    ["midi_fx_pre_mode", "midi_fx_pre_mode"],
+    ["to_move", "to_move"],
     /* THE SLOT SENDS ARE CHAIN KEYS, not slot keys. "buses:" is the chain
        host slot-level route; a bare or "slot:"-prefixed spelling is handed
        somewhere else entirely and the level silently edits nothing. One-indexed
@@ -585,7 +611,7 @@ function makeSlot(over) {
   const cp = SG.allSlotGridParams();
   const by = (k) => cp.find((p) => p.key === k);
   const want = { volume: 1, muted: 0, soloed: 0, transpose: 0,
-                 forward_channel: 1, midi_fx_pre_mode: 0, mpe_mode: 0 };
+                 forward_channel: 1, to_move: 0, mpe_mode: 0 };
   for (const k in want) {
     const p = by(k);
     if (!p) fail("no such param: " + k);

@@ -43,6 +43,11 @@ const CHANNELS = (() => {
  * failing loudly, which is why it is a named constant with a test of its own.
  */
 export const FWD_OFFSET = 2;
+/*
+ * To Move is stored from -1 upward (-1 Off, 0 Same = the receive channel,
+ * 1..16 = a channel) and, like Fwd, is drawn as an enum driven by INDEX from 0.
+ */
+export const TO_MOVE_OFFSET = 1;
 
 /*
  * Every int becomes an ENUM with words. That is the real gain over the list,
@@ -56,9 +61,12 @@ export const FWD_OFFSET = 2;
  * roomy header is a real limitation — the fix is separate short and long
  * labels, not longer words here.
  *
- * MIDI FX Pre is on/off rather than a word pair for exactly that reason: it
- * draws as a switch like Mute and Solo, and the header reads "MFX PRE  ON"
- * instead of an unreadable three-letter abbreviation.
+ * To Move (was "MFX Pre", an on/off) sits beside Recv and Fwd because the
+ * three are the slot's routing: where notes come in, which channel the slot's
+ * own synth hears them on, and which Move track ALSO gets the MIDI FX output.
+ * Off / Same / a channel: Same is the receive channel, which is all the old
+ * switch could do. A channel other than Recv is what lets an arpeggiator
+ * driven from one Move track play another (chain_to_move.h).
  *
  * Row 1 is what you touch while playing, row 2 is what you set once.
  */
@@ -92,8 +100,10 @@ export const SLOT_GRID_PARAMS = [
     { key: "forward_channel", name: "Fwd", type: "enum",
       options: ["Thru", "Auto"].concat(CHANNELS.map((c) => "Ch " + c)),
       short_options: ["THR", "AUT"].concat(CHANNELS), default: 1 },
-    { key: "midi_fx_pre_mode", name: "MFX Pre", type: "enum",
-      options: ["Off", "On"], short_options: ["OFF", "ON"], default: 0 },
+    /* Index 0 is Off — stored -1, see TO_MOVE_OFFSET. */
+    { key: "to_move", name: "To Move", short_name: "To Mv", type: "enum",
+      options: ["Off", "Same as Recv"].concat(CHANNELS.map((c) => "Ch " + c)),
+      short_options: ["OFF", "SAM"].concat(CHANNELS), default: 0 },
     { key: "mpe_mode", name: "MPE", type: "enum", options: ["Off", "On"], short_options: ["OFF", "ON"],
       default: 0 },
 ];
@@ -332,7 +342,7 @@ const SCENE_DRIVEN_SLOT_KEYS = new Set(["volume", "pan", "send_a", "send_b"]);
 
 export function realKeyFor(gridKey) {
     if (gridKey === "mpe_mode") return null;            /* derived, see below */
-    if (gridKey === "midi_fx_pre_mode") return "midi_fx_pre_mode";  /* bare */
+    if (gridKey === "to_move") return "to_move";         /* bare, offset: see makeSlotGridIo */
     /* LFO params are declared with their real prefix already ("lfo1:shape"),
      * the same one makeSlotLfoCtx uses, so they pass straight through. Adding
      * "slot:" would address a param that does not exist and read empty. */
@@ -355,7 +365,7 @@ export function realKeyFor(gridKey) {
  *
  *   volume, muted, soloed, transpose, receive_channel  ->  "slot:<key>"
  *   send_a, send_b                                     ->  "buses:main_send<N>"
- *   midi_fx_pre_mode                                   ->  bare key
+ *   to_move                                            ->  bare key, offset
  *   forward_channel                                    ->  "slot:*", offset
  *   mpe_mode                                           ->  DERIVED
  *
@@ -418,6 +428,13 @@ export function createSlotGridIo(io) {
                  * unreadable value must not silently pin the slot to a channel. */
                 const v = Number.isFinite(raw) ? raw : -1;
                 return String(v + FWD_OFFSET);
+            }
+            if (k === "to_move") {
+                const raw = parseInt(io.readSlotParam("to_move"), 10);
+                /* Default to OFF (-1) rather than 0, which is Same: an
+                 * unreadable value must not show a slot as injecting into Move. */
+                const v = Number.isFinite(raw) ? Math.max(-1, Math.min(16, raw)) : -1;
+                return String(v + TO_MOVE_OFFSET);
             }
             /* The modulation VIEW of a key -- `:modulated`, `:effective`,
              * `:base` -- maps like the key and keeps its suffix, or a send
@@ -495,6 +512,11 @@ export function createSlotGridIo(io) {
                 const idx = parseInt(value, 10);
                 const v = Number.isFinite(idx) ? idx : FWD_OFFSET;
                 return io.writeSlotParam("slot:forward_channel", String(v - FWD_OFFSET));
+            }
+            if (k === "to_move") {
+                const idx = parseInt(value, 10);
+                const v = Number.isFinite(idx) ? idx : 0;       /* index 0 = Off */
+                return io.writeSlotParam("to_move", String(v - TO_MOVE_OFFSET));
             }
             if (targetOf(k) >= 0 && target.write(targetOf(k), value)) return;
             const real = realKeyFor(k);

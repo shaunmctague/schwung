@@ -212,6 +212,8 @@ static void chain_update_clock_runtime(const uint8_t *msg, int len) {
 /* Forward decls — definitions live further down with the v2 on_midi helpers. */
 static inline void pre_mode_track_inject(chain_instance_t *inst,
                                          const uint8_t *out_msg, int out_len);
+static void pre_inject_one(chain_instance_t *inst, const uint8_t *m, int mlen,
+                           int recv_ch, int split);
 
 /*
  * Load a MIDI FX plugin into the slot it is addressed to.
@@ -441,50 +443,39 @@ int v2_tick_midi_fx(chain_instance_t *inst, int frames) {
             }
         }
 
-        /* Pre mode: also inject into Move's MIDI_IN so Move's native
-         * instrument on the slot's recv channel plays it additively. We
-         * override the channel byte with the slot's live recv channel —
-         * forward_channel is the synth-internal routing hint and must
-         * never reach Move. */
+        /* To Move: also inject into Move's MIDI_IN so the Move track
+         * listening on the chosen channel plays it additively. The channel
+         * byte is overridden (chain_to_move.h): the slot's live recv channel
+         * for Same, the chosen channel otherwise — forward_channel is the
+         * synth-internal routing hint and must never reach Move. */
         if (inst->midi_fx_pre_mode && inst->host && inst->host->midi_inject_to_move) {
             int recv_ch = -2;
             if (inst->host->slot_recv_channel) {
                 recv_ch = inst->host->slot_recv_channel((void *)inst);
             }
+            int split = chain_to_move_split(inst->to_move, recv_ch);
             for (int i = 0; i < count; i++) {
                 if (out_lens[i] < 1) continue;
-                uint8_t type = out_msgs[i][0] & 0xF0;
-                uint8_t cin;
-                switch (type) {
-                    case 0x80: cin = 0x08; break;  /* Note-off */
-                    case 0x90: cin = 0x09; break;  /* Note-on */
-                    case 0xA0: cin = 0x0A; break;  /* Poly AT */
-                    case 0xB0: cin = 0x0B; break;  /* CC */
-                    case 0xC0: cin = 0x0C; break;  /* Program */
-                    case 0xD0: cin = 0x0D; break;  /* Channel AT */
-                    case 0xE0: cin = 0x0E; break;  /* Pitch bend */
-                    default:   continue;           /* Skip sysex/realtime */
-                }
-                /* Decide whether this FX-output message reaches Move: skip
-                 * note-ONs on held-pad pitches (Move plays them natively) and
-                 * skip note-OFFs for pitches we never injected (an arp
-                 * retriggering a held pad would otherwise silence Move's pad
-                 * note AND echo the off back un-refcounted, draining the arp).
-                 * Pure + unit-tested: chain_pre_inject.h, tests/host/
-                 * test_chain_pre_inject.c. */
-                if (!chain_pre_tick_should_inject(inst->pre_pad_held,
+                /* On the slot's OWN channel, decide whether this FX-output
+                 * message reaches Move: skip note-ONs on held-pad pitches
+                 * (Move plays them natively) and skip note-OFFs for pitches
+                 * we never injected (an arp retriggering a held pad would
+                 * otherwise silence Move's pad note AND echo the off back
+                 * un-refcounted, draining the arp). Pure + unit-tested:
+                 * chain_pre_inject.h, tests/host/test_chain_pre_inject.c.
+                 *
+                 * On ANOTHER channel (split) there is nothing to guard: the
+                 * track on that channel is not sounding the held notes, and
+                 * the echo comes back where this slot does not listen. Every
+                 * message goes — which is what lets an arpeggiator driven
+                 * from one Move track play another. */
+                if (!split &&
+                    !chain_pre_tick_should_inject(inst->pre_pad_held,
                                                   inst->pre_injected_notes,
                                                   out_msgs[i], out_lens[i])) {
                     continue;
                 }
-                uint8_t inject_status = out_msgs[i][0];
-                if (recv_ch >= 0 && recv_ch <= 15) {
-                    inject_status = (inject_status & 0xF0) | (uint8_t)recv_ch;
-                }
-                uint8_t pkt[4] = { (2 << 4) | cin, inject_status, out_msgs[i][1], out_msgs[i][2] };
-                if (inst->host->midi_inject_to_move(pkt, 4) > 0) {
-                    pre_mode_track_inject(inst, out_msgs[i], out_lens[i]);
-                }
+                pre_inject_one(inst, out_msgs[i], out_lens[i], recv_ch, split);
             }
         }
     }
@@ -502,6 +493,12 @@ int v2_tick_midi_fx(chain_instance_t *inst, int frames) {
  * do not dispatch to synth), 0 otherwise. */
 static int pre_mode_is_echo(chain_instance_t *inst, const uint8_t *msg, int len) {
     if (!inst || !inst->midi_fx_pre_mode || len < 3) return 0;
+    /* Nothing is ever counted while To Move is on another channel (see
+     * pre_inject_one), so this is already a no-op there; said outright so a
+     * count that somehow survived cannot eat a played note. */
+    if (inst->host && inst->host->slot_recv_channel &&
+        chain_to_move_split(inst->to_move, inst->host->slot_recv_channel((void *)inst)))
+        return 0;
     uint8_t type = msg[0] & 0xF0;
     if (type != 0x80 && type != 0x90) return 0;
     uint8_t note = msg[1];
@@ -529,10 +526,12 @@ static inline void pre_mode_track_inject(chain_instance_t *inst,
 }
 
 /* Inject one MIDI FX output message into Move's MIDI_IN (cable 2): rewrite the
- * channel byte to the slot's recv channel and bump the echo refcount so Move's
- * loopback is filtered. Shared by the immediate (note-driven) and delayed
- * (clock-driven) Pre-mode inject paths. */
-static void pre_inject_one(chain_instance_t *inst, const uint8_t *m, int mlen, int recv_ch) {
+ * channel byte to the To Move channel (the slot's recv channel for Same) and,
+ * unless that is a channel this slot does not listen on (`split`), bump the
+ * echo refcount so Move's loopback is filtered. Shared by the tick, immediate
+ * (note-driven) and delayed (clock-driven) inject paths. */
+static void pre_inject_one(chain_instance_t *inst, const uint8_t *m, int mlen,
+                           int recv_ch, int split) {
     if (!inst || !inst->host || !inst->host->midi_inject_to_move || mlen < 1) return;
     uint8_t type = m[0] & 0xF0;
     uint8_t cin;
@@ -547,21 +546,26 @@ static void pre_inject_one(chain_instance_t *inst, const uint8_t *m, int mlen, i
         default:   return;
     }
     uint8_t inject_status = m[0];
-    if (recv_ch >= 0 && recv_ch <= 15) {
-        inject_status = (uint8_t)((inject_status & 0xF0) | (uint8_t)recv_ch);
+    int ch = chain_to_move_channel(inst->to_move, recv_ch);
+    if (ch >= 0 && ch <= 15) {
+        inject_status = (uint8_t)((inject_status & 0xF0) | (uint8_t)ch);
     }
     uint8_t pkt[4] = { (uint8_t)((2 << 4) | cin), inject_status, m[1], m[2] };
     if (inst->host->midi_inject_to_move(pkt, 4) > 0) {
-        pre_mode_track_inject(inst, m, mlen);
+        /* Split: the echo returns on a channel this slot does not receive, so
+         * it is never seen and must not be counted — a count nobody decrements
+         * would later eat a real note at that pitch. */
+        if (!split) pre_mode_track_inject(inst, m, mlen);
     }
 }
 
 /* Flush the Pre-mode inject-delay buffer (the previous clock's clock-driven
  * output) into Move. Called at the start of each clock and on Stop. */
 static void pre_delay_flush(chain_instance_t *inst) {
+    int split = chain_to_move_split(inst->to_move, inst->pre_delay_recv_ch);
     for (int i = 0; i < inst->pre_delay_count; i++) {
         pre_inject_one(inst, inst->pre_delay_msg[i], inst->pre_delay_len[i],
-                       inst->pre_delay_recv_ch);
+                       inst->pre_delay_recv_ch, split);
     }
     inst->pre_delay_count = 0;
 }
@@ -642,6 +646,8 @@ void v2_on_midi(void *instance, const uint8_t *msg, int len, int source) {
      * an echo. Updated after the echo filter so our own injections don't
      * pollute the set. */
     if (inst->midi_fx_pre_mode && len >= 3) {
+        /* (Kept up to date on a split slot too: it costs nothing, and the
+         * tick path simply does not consult it there.) */
         uint8_t type = msg[0] & 0xF0;
         uint8_t note = msg[1];
         if (note < 128) {
@@ -850,10 +856,11 @@ void v2_on_midi(void *instance, const uint8_t *msg, int len, int source) {
             else          pre_delay_flush(inst);        /* the prior clock's output */
             int immediate = is_start || is_stop;
             inst->pre_delay_recv_ch = recv_ch;
+            int split = chain_to_move_split(inst->to_move, recv_ch);
             for (int i = 0; i < out_count; i++) {
                 if (out_lens[i] < 1) continue;
                 if (immediate) {
-                    pre_inject_one(inst, out_msgs[i], out_lens[i], recv_ch);
+                    pre_inject_one(inst, out_msgs[i], out_lens[i], recv_ch, split);
                 } else if (inst->pre_delay_count < CHAIN_PRE_DELAY_MAX) {
                     int k = inst->pre_delay_count++;
                     inst->pre_delay_msg[k][0] = out_msgs[i][0];
@@ -863,16 +870,20 @@ void v2_on_midi(void *instance, const uint8_t *msg, int len, int source) {
                 }
             }
         } else {
-            /* Note-driven (pad) Pre-mode inject: immediate. Skip events
-             * identical to the input pad event — Move already triggered them
-             * via the cable-0 pad path (injecting would double-trigger). */
+            /* Note-driven (pad) inject: immediate. On the slot's own channel,
+             * skip events identical to the input pad event — Move already
+             * triggered them via the cable-0 pad path (injecting would
+             * double-trigger). On another channel (split) the track there
+             * never heard the pad, so the root is injected like the rest: a
+             * chord played from one track arrives whole on the other. */
+            int split = chain_to_move_split(inst->to_move, recv_ch);
             for (int i = 0; i < out_count; i++) {
                 if (out_lens[i] < 1) continue;
-                if (out_lens[i] >= 2 &&
+                if (!split && out_lens[i] >= 2 &&
                     out_msgs[i][0] == msg[0] && out_msgs[i][1] == msg[1]) {
                     continue;
                 }
-                pre_inject_one(inst, out_msgs[i], out_lens[i], recv_ch);
+                pre_inject_one(inst, out_msgs[i], out_lens[i], recv_ch, split);
             }
         }
     }
